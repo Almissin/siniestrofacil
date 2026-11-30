@@ -583,3 +583,5 @@ Tests run: 6, Failures: 0, Errors: 0, Skipped: 0
 
 **DUOC UC — Escuela de Informática y Telecomunicaciones**
 Asignatura JVY0101 · 2026
+
+Demo pipeline
