@@ -1,4 +1,4 @@
-# 🚗 SiniestroFácil — Microservicios cloud-native (EP3)
+# 🚗 SiniestroFácil — Microservicios cloud-native (EFT)
 
 ![Java](https://img.shields.io/badge/Java-25-orange?logo=openjdk)
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.1-6DB33F?logo=springboot)
@@ -57,7 +57,8 @@ El sistema está formado por **4 microservicios Spring Boot**, cada uno con su *
 17. [Evidencias](#-evidencias)
 18. [Solución de problemas](#-solución-de-problemas)
 19. [Serverless en AWS (EP3)](#️-serverless-en-aws-ep3)
-20. [Equipo](#-equipo)
+20. [Flujo de trabajo con Git](#-flujo-de-trabajo-con-git)
+21. [Equipo](#-equipo)
 
 ---
 
@@ -97,6 +98,16 @@ Todos comparten la misma configuración: **Java 25**, **Spring Boot 4.1.1**, arq
 - **Una base de datos por microservicio** (patrón *Database per Service*).
 - **ms-usuarios** entrega el token; los otros tres lo validan con la misma clave (`jwt.secret`), sin consultarle en cada petición.
 - **Los microservicios no se llaman entre sí.** El registro de la denuncia nunca depende de que Pólizas o Talleres estén disponibles, como exige el caso.
+
+### Diagrama de arquitectura completo (EFT)
+
+![Arquitectura SiniestroFácil](docs/arquitectura/arquitectura-siniestrofacil.png)
+
+Versión vectorial: [`arquitectura-siniestrofacil.svg`](docs/arquitectura/arquitectura-siniestrofacil.svg) · versión editable en draw.io: [`arquitectura-siniestrofacil.drawio`](docs/arquitectura/arquitectura-siniestrofacil.drawio). Muestra los dos entornos del proyecto:
+
+- **Docker Swarm local:** el *routing mesh* reparte las peticiones entre las réplicas de los cuatro microservicios, cada uno con su base en MySQL. El clúster tiene un nodo manager y un nodo worker.
+- **AWS serverless:** API Gateway valida el JWT con una Lambda autorizadora y entrega la denuncia a ms-denuncias, que responde el folio al instante y publica el mensaje en SQS. La Lambda `procesarDenuncia` lo consume en segundo plano, valida la póliza y registra el resultado. Los mensajes que fallan 3 veces van a la DLQ.
+- **CI/CD:** cada push a `main` ejecuta GitHub Actions, que prueba, empaqueta y despliega en AWS con Serverless Framework.
 
 ### Flujo de una denuncia
 
@@ -169,7 +180,15 @@ siniestrofacil/
 │   ├── ms-usuarios.postman_collection.json
 │   ├── ms-denuncias.postman_collection.json
 │   ├── ms-polizas.postman_collection.json
-│   └── ms-talleres.postman_collection.json
+│   ├── ms-talleres.postman_collection.json
+│   └── aws-serverless.postman_collection.json   ← flujo completo en AWS
+├── swarm/                         ← stack, scripts de Swarm, nodo worker y prueba de carga
+├── lambda-denuncias/              ← autorizador y procesarDenuncia (ver su README)
+├── .github/workflows/             ← pipeline CI/CD hacia AWS
+├── doc/
+│   └── uso-ia.md                  ← justificación del uso de IA por integrante
+├── docs/arquitectura/             ← diagrama de arquitectura (draw.io y PNG)
+├── docs/flujo-git.md              ← ramas y flujo de trabajo con Git
 └── docs/capturas/                 ← evidencias
 ```
 
@@ -412,7 +431,7 @@ La **carpeta 4 de ms-denuncias** recorre el flujo completo del caso, simulando l
 
 ## 🐳 Docker Swarm (EP3)
 
-El stack `swarm/docker-stack.yml` despliega MySQL y los cuatro microservicios como **servicios de Swarm**, con réplicas, balanceo de carga, reinicio automático y actualizaciones sin corte. La demo corre en **un solo equipo**, que cumple los roles de manager y worker.
+El stack `swarm/docker-stack.yml` despliega MySQL y los cuatro microservicios como **servicios de Swarm**, con réplicas, balanceo de carga, reinicio automático y actualizaciones sin corte. El clúster de la demo tiene **dos nodos**: el PC como manager y un nodo worker que corre en un contenedor *docker-in-docker* (`swarm/06-agregar-worker.ps1`).
 
 ### Imágenes Docker optimizadas
 
@@ -440,6 +459,9 @@ Para construir una sola imagen, desde su carpeta: `docker build -t ms-denuncias 
 | `swarm/03-desplegar-stack.ps1` | Baja el `docker compose` local y ejecuta `docker stack deploy` |
 | `swarm/04-escalar.ps1` | Cambia las réplicas de un microservicio |
 | `swarm/05-eliminar-stack.ps1` | Elimina el stack y, opcionalmente, sale del Swarm |
+| `swarm/06-agregar-worker.ps1` | Crea un nodo worker *docker-in-docker*, le copia las imágenes y lo une al Swarm |
+| `swarm/07-quitar-worker.ps1` | Vacía el worker, lo saca del Swarm y borra su contenedor |
+| `swarm/08-prueba-carga.ps1` | Envía carga a ms-denuncias con `hey` y registra el consumo de cada réplica con `docker stats` |
 | `swarm/agregar-nodo.md` | Cómo sumar nodos manager y worker, y qué puertos abrir |
 
 ### Desplegar
@@ -471,15 +493,47 @@ powershell -ExecutionPolicy Bypass -File swarm\04-escalar.ps1 -Servicio ms-denun
 
 Es lo mismo que `docker service scale siniestrofacil_ms-denuncias=4`.
 
-### Agregar nodos
+### Agregar un nodo worker
 
 ```powershell
-docker swarm join-token worker    # comando para sumar un worker
-docker swarm join-token manager   # comando para sumar un manager
-docker node ls                    # nodos del cluster
+powershell -ExecutionPolicy Bypass -File swarm\06-agregar-worker.ps1
+docker node ls                                                   # ahora hay 2 nodos: manager y sf-worker1
+docker service ps siniestrofacil_ms-usuarios --filter desired-state=running   # columna NODE
 ```
 
-El detalle de puertos, registro de imágenes y cómo retirar un nodo está en [`swarm/agregar-nodo.md`](swarm/agregar-nodo.md).
+El script crea el contenedor `sf-worker1` con la imagen `docker:27-dind`, que tiene su propio motor Docker y se comporta como un segundo equipo. Como las imágenes no están en un registro, el script las exporta con `docker save` y las carga en el worker. Después lo une con `docker swarm join` y fuerza una actualización de los servicios para repartir las réplicas entre los dos nodos. MySQL se queda en el manager por su restricción de ubicación.
+
+Para probar la tolerancia a fallos, apaga el worker y mira cómo Swarm recrea sus réplicas en el manager:
+
+```powershell
+docker stop sf-worker1
+docker node ls                                      # sf-worker1 queda Down
+docker service ps siniestrofacil_ms-usuarios        # las réplicas vuelven al manager
+powershell -ExecutionPolicy Bypass -File swarm\07-quitar-worker.ps1
+```
+
+Con dos PCs reales en la misma red se usa `docker swarm join-token worker`; el detalle de puertos y del registro de imágenes está en [`swarm/agregar-nodo.md`](swarm/agregar-nodo.md).
+
+### Prueba de carga y monitoreo
+
+```powershell
+powershell -ExecutionPolicy Bypass -File swarm\08-prueba-carga.ps1 -Peticiones 2000 -Concurrencia 50
+powershell -ExecutionPolicy Bypass -File swarm\04-escalar.ps1 -Servicio ms-denuncias -Replicas 4
+powershell -ExecutionPolicy Bypass -File swarm\08-prueba-carga.ps1 -Peticiones 2000 -Concurrencia 50
+```
+
+El script obtiene un token de administrador, lanza `GET /denuncias` desde un contenedor `hey` conectado a la red `siniestrofacil_red` y muestrea `docker stats` cada 2 segundos. Al terminar muestra las peticiones por segundo, la latencia por percentil, los códigos HTTP y la CPU máxima de cada réplica. Los resultados quedan en `swarm/resultados/`.
+
+Qué comparar entre las dos corridas:
+
+| Métrica | Dónde se ve | Qué se espera al pasar de 2 a 4 réplicas |
+| --- | --- | --- |
+| Peticiones por segundo | `Requests/sec` de `hey` | Sube, porque hay más réplicas atendiendo |
+| Latencia p95 | `Latency distribution` de `hey` | Baja |
+| Errores | `Status code distribution` | Solo `[200]` |
+| CPU por réplica | Resumen final y CSV de `docker stats` | La carga se reparte y cada réplica usa menos CPU |
+
+Para mirar el consumo en vivo durante la carga: `docker stats` en otra terminal.
 
 ### Decisiones técnicas
 
@@ -495,6 +549,8 @@ El detalle de puertos, registro de imágenes y cómo retirar un nodo está en [`
 | La clave JWT como **Docker secret** | No queda en el YAML ni en variables de entorno. Se monta en `/run/secrets/JWT_SECRET` y Spring la lee con `configtree` |
 | Scripts de MySQL como **Docker configs** | Swarm distribuye los `create.sql` a cualquier nodo, sin depender de rutas del equipo |
 | `HEALTHCHECK` en cada imagen | Swarm sabe cuándo una réplica responde de verdad. En una actualización espera a que la nueva esté *healthy* antes de bajar la antigua, y reinicia las que dejan de responder |
+
+| Nodo worker con *docker-in-docker* | Permite demostrar un clúster de dos nodos, el reparto de réplicas y la recuperación ante la caída de un nodo en un solo PC |
 
 **Pendiente si el clúster crece:** subir las imágenes a un registro y mover también las credenciales de MySQL a secretos.
 
@@ -582,6 +638,8 @@ La parte en la nube implementa la decisión central del proyecto: **el ingreso d
 
 ### Desplegar
 
+> Detalle de las funciones, reglas de negocio y pruebas: [`lambda-denuncias/README.md`](lambda-denuncias/README.md).
+
 No se despliega a mano. Cualquier push a `main` que toque `ms-denuncias/` o `lambda-denuncias/` ejecuta `.github/workflows/deploy-ms-denuncias.yml`:
 
 1. **Integración continua:** pruebas de ms-denuncias, `.jar` y `.zip` para la Lambda, pruebas y `.jar` de `lambda-denuncias`.
@@ -602,7 +660,8 @@ Requiere los secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION
 3. Espera unos 15 segundos y consulta `GET .../denuncias/{folio}`. El estado pasa a **`TALLER_ASIGNADO`** con *Taller Central*.
 4. Con `POL-002` o `POL-003` la denuncia termina **`RECHAZADA`** con el motivo.
 5. Sin token, el API Gateway responde **401** y la petición nunca llega a ms-denuncias.
-6. Los logs están en CloudWatch: `/aws/lambda/siniestrofacil-ms-denuncias-dev-procesarDenuncia` y `-autorizador`.
+6. Para correr todo de una vez, importa `postman/aws-serverless.postman_collection.json`, cambia la variable `awsUrl` por la URL del API Gateway y ejecútala con el Collection Runner. Prueba 401, 403, 400, 201, `TALLER_ASIGNADO`, `RECHAZADA` y 404.
+7. Los logs están en CloudWatch: `/aws/lambda/siniestrofacil-ms-denuncias-dev-procesarDenuncia` y `-autorizador`.
 
 | Póliza | Patente | Resultado esperado |
 | --- | --- | --- |
@@ -618,12 +677,26 @@ Requiere los secrets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` y `AWS_SESSION
 
 ---
 
+## 🌿 Flujo de trabajo con Git
+
+| Rama | Uso |
+| --- | --- |
+| `main` | Versión estable. Cada push que toca `ms-denuncias/` o `lambda-denuncias/` despliega en AWS |
+| `develop` | Integración del trabajo del equipo antes de pasar a `main` |
+| `feature/<tema>` | Una rama por funcionalidad, por ejemplo `feature/swarm-worker`. Se integra a `develop` con un pull request |
+
+Los commits siguen el formato `tipo: descripción` (`feat`, `fix`, `docs`, `test`, `ci`). El detalle y los comandos están en [`docs/flujo-git.md`](docs/flujo-git.md).
+
+---
+
 ## 👥 Equipo
 
 | Integrante |
 |---|
 | Roberto Bustamante |
 | Alex Messin De La Cruz |
+
+Justificación del uso de IA por integrante: [`doc/uso-ia.md`](doc/uso-ia.md)
 
 **DUOC UC — Escuela de Informática y Telecomunicaciones**
 Asignatura JVY0101 · 2026
