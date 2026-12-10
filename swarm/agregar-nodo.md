@@ -1,6 +1,6 @@
 # Agregar nodos al Swarm
 
-Esta guía es para cuando el clúster tenga más de un equipo. La demo del proyecto usa un solo nodo, que cumple los roles de manager y worker.
+Esta guía es para sumar equipos reales al clúster. Para la demo en un solo PC, el script `06-agregar-worker.ps1` crea un nodo worker en un contenedor *docker-in-docker* y hace todos estos pasos de forma automática.
 
 ## Requisitos de red
 
