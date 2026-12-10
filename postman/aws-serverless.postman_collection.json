@@ -1,0 +1,524 @@
+{
+  "info": {
+    "name": "SiniestroFacil AWS serverless - pruebas",
+    "description": "Flujo serverless en AWS. API Gateway con autorizador JWT, Lambda con ms-denuncias, cola SQS y Lambda procesarDenuncia. Requiere ms-usuarios local en 8080 para el token. Reemplazar awsUrl por la URL del API Gateway que muestra serverless info. Ejecutar en orden con el Collection Runner.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Login ASEGURADO (ms-usuarios local)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{authUrl}}/auth/login",
+          "host": [
+            "{{authUrl}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"asegurado@siniestrofacil.cl\",\n  \"password\": \"Asegurado123!\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// calcular la fecha de hoy para las denuncias",
+              "pm.collectionVariables.set(\"hoy\", new Date().toISOString().slice(0, 10));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set(\"aseguradoToken\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sin token -> 401 en API Gateway",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"ABCD12\",\n  \"numeroPoliza\": \"POL-001\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"choque por alcance en prueba aws\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Token falso -> 403 del autorizador",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer token.falso.123"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"ABCD12\",\n  \"numeroPoliza\": \"POL-001\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"choque por alcance en prueba aws\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Datos invalidos -> 400",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"123\",\n  \"numeroPoliza\": \"POL-001\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"x\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 400\", () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Registrar POL-001 -> 201 RECIBIDA",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"ABCD12\",\n  \"numeroPoliza\": \"POL-001\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"choque por alcance en prueba aws\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+              "const b = pm.response.json();",
+              "pm.test(\"Folio y estado RECIBIDA\", () => { pm.expect(b.folio).to.match(/^SF-\\d{4}-\\d{6}$/); pm.expect(b.estado).to.eql(\"RECIBIDA\"); });",
+              "pm.collectionVariables.set(\"folio\", b.folio);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Registrar POL-002 vencida -> 201",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"AB1234\",\n  \"numeroPoliza\": \"POL-002\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"choque por alcance en prueba aws\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"folioVencida\", pm.response.json().folio);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Registrar POL-003 anulada -> 201",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"patente\": \"BCDF34\",\n  \"numeroPoliza\": \"POL-003\",\n  \"fechaSiniestro\": \"{{hoy}}\",\n  \"descripcion\": \"choque por alcance en prueba aws\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 201\", () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set(\"folioAnulada\", pm.response.json().folio);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Consultar POL-001 -> TALLER_ASIGNADO",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias/{{folio}}",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias",
+            "{{folio}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// esperar a que la lambda consumidora procese el mensaje de la cola",
+              "setTimeout(() => {}, 15000);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Taller asignado por la lambda\", () => { const b = pm.response.json(); pm.expect(b.estado).to.eql(\"TALLER_ASIGNADO\"); pm.expect(b.nombreTaller).to.be.a(\"string\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Consultar POL-002 -> RECHAZADA",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias/{{folioVencida}}",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias",
+            "{{folioVencida}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Rechazada con motivo\", () => { const b = pm.response.json(); pm.expect(b.estado).to.eql(\"RECHAZADA\"); pm.expect(b.motivoRechazo).to.be.a(\"string\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Consultar POL-003 -> RECHAZADA",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias/{{folioAnulada}}",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias",
+            "{{folioAnulada}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Rechazada\", () => pm.expect(pm.response.json().estado).to.eql(\"RECHAZADA\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Folio inexistente -> 404",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{aseguradoToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{awsUrl}}/denuncias/SF-2026-999999",
+          "host": [
+            "{{awsUrl}}"
+          ],
+          "path": [
+            "denuncias",
+            "SF-2026-999999"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Status 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "awsUrl",
+      "value": "https://REEMPLAZAR.execute-api.us-east-1.amazonaws.com"
+    },
+    {
+      "key": "authUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "hoy",
+      "value": ""
+    },
+    {
+      "key": "aseguradoToken",
+      "value": ""
+    },
+    {
+      "key": "folio",
+      "value": ""
+    },
+    {
+      "key": "folioVencida",
+      "value": ""
+    },
+    {
+      "key": "folioAnulada",
+      "value": ""
+    }
+  ]
+}
