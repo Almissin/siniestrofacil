@@ -19,4 +19,14 @@ docker exec $Nombre docker swarm leave --force
 docker rm -f $Nombre | Out-Null
 docker node rm --force $Nombre | Out-Null
 
+# forzar que los cuatro microservicios vuelvan a crear sus replicas en el manager
+foreach ($servicio in @("ms-usuarios", "ms-denuncias", "ms-polizas", "ms-talleres")) {
+    Write-Host "Reacomodando siniestrofacil_$servicio..."
+    docker service update --force --quiet "siniestrofacil_$servicio" | Out-Null
+}
+
 docker node ls
+Write-Host ""
+Write-Host "Espera 1 minuto a que Spring Boot arranque y revisa con"
+Write-Host "  docker stack services siniestrofacil"
+docker stack services siniestrofacil
