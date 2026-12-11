@@ -103,7 +103,7 @@ Todos comparten la misma configuración: **Java 25**, **Spring Boot 4.1.1**, arq
 
 ![Arquitectura SiniestroFácil](docs/arquitectura/arquitectura-siniestrofacil.png)
 
-Versión vectorial: [`arquitectura-siniestrofacil.svg`](docs/arquitectura/arquitectura-siniestrofacil.svg) · versión editable en draw.io: [`arquitectura-siniestrofacil.drawio`](docs/arquitectura/arquitectura-siniestrofacil.drawio). Muestra los dos entornos del proyecto:
+El diagrama muestra los dos entornos del proyecto:
 
 - **Docker Swarm local:** el *routing mesh* reparte las peticiones entre las réplicas de los cuatro microservicios, cada uno con su base en MySQL. El clúster tiene un nodo manager y un nodo worker.
 - **AWS serverless:** API Gateway valida el JWT con una Lambda autorizadora y entrega la denuncia a ms-denuncias, que responde el folio al instante y publica el mensaje en SQS. La Lambda `procesarDenuncia` lo consume en segundo plano, valida la póliza y registra el resultado. Los mensajes que fallan 3 veces van a la DLQ.
@@ -534,6 +534,15 @@ Qué comparar entre las dos corridas:
 | CPU por réplica | Resumen final y CSV de `docker stats` | La carga se reparte y cada réplica usa menos CPU |
 
 Para mirar el consumo en vivo durante la carga: `docker stats` en otra terminal.
+
+**Resultado medido** (2000 peticiones, 50 usuarios simultáneos, un solo PC):
+
+| Réplicas de ms-denuncias | Peticiones por segundo | Latencia p95 | Respuestas |
+| --- | --- | --- | --- |
+| 2 | 114,8 | 0,70 s | 2000 × 200 |
+| 4 | 201,5 | 0,30 s | 2000 × 200 |
+
+Con el doble de réplicas, el sistema atiende un 75 % más de peticiones por segundo y la latencia p95 baja a menos de la mitad. Los archivos de cada corrida están en `swarm/resultados/`.
 
 ### Decisiones técnicas
 

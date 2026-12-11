@@ -54,7 +54,14 @@ $archivoHey = Join-Path $carpeta "hey-$marca.txt"
 docker run --rm --network siniestrofacil_red williamyeh/hey `
     -n $Peticiones -c $Concurrencia `
     -H "Authorization: Bearer $token" `
-    http://ms-denuncias:8081/denuncias | Tee-Object -FilePath $archivoHey
+    http://ms-denuncias:8081/denuncias | Tee-Object -Variable salidaHey
+# guardar el resultado en utf8 para que se pueda leer en cualquier editor
+$salidaHey | Out-File -Encoding utf8 $archivoHey
+
+# avisar si alguna respuesta no fue 200
+if (($salidaHey -join "`n") -match "\[(4|5)\d\d\]") {
+    Write-Warning "Hubo respuestas con error. Revisa que el token sea valido y que las replicas esten listas."
+}
 
 # detener el muestreo y resumir el maximo de cpu por replica
 Stop-Job $muestreo; Remove-Job $muestreo
