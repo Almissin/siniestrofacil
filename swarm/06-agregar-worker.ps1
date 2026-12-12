@@ -36,16 +36,18 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 
 # copiar las imagenes al worker porque no estan publicadas en un registro
-# se usa un archivo tar porque powershell altera los datos binarios en una tuberia
+# usar cmd porque la tuberia de cmd no altera los datos binarios como la de powershell
 foreach ($imagen in $imagenes) {
     Write-Host "Copiando la imagen $imagen al nodo $Nombre..."
-    $archivo = Join-Path $env:TEMP "$imagen.tar"
-    docker save -o $archivo $imagen
-    docker cp $archivo "${Nombre}:/tmp/$imagen.tar"
-    docker exec $Nombre docker load -i "/tmp/$imagen.tar" | Out-Null
-    docker exec $Nombre rm "/tmp/$imagen.tar"
-    Remove-Item $archivo
+    cmd /c "docker save $imagen | docker exec -i $Nombre docker load"
 }
+
+# validar que el worker tenga las cuatro imagenes antes de unirlo
+$cargadas = docker exec $Nombre docker image ls --format "{{.Repository}}"
+foreach ($imagen in $imagenes) {
+    if ($cargadas -notcontains $imagen) { throw "La imagen $imagen no quedo cargada en $Nombre" }
+}
+Write-Host "Las cuatro imagenes quedaron cargadas en $Nombre."
 
 # unir el contenedor al swarm como worker si aun no pertenece
 $estado = docker exec $Nombre docker info --format "{{.Swarm.LocalNodeState}}"
